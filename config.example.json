@@ -1,0 +1,22 @@
+{
+  "spreadsheetId": "REPLACE_WITH_SHEET_ID",
+  "sheetName": "Form Responses 1",
+  "passDocId": "REPLACE_WITH_PASS_DOC_ID",
+  "failDocId": "REPLACE_WITH_FAIL_DOC_ID",
+  "delayMs": 1500,
+  "subjects": {
+    "pass": "Application result for {{position}}",
+    "fail": "Application result for {{position}}"
+  },
+  "columns": {
+    "name": "name",
+    "email": "email",
+    "position": "position",
+    "result": "result",
+    "status": "status",
+    "sentDate": "sent_date",
+    "error": "error"
+  },
+  "credentialsPath": "credentials.json",
+  "tokenPath": "token.json"
+}
