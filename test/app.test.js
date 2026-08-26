@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { findDuplicateRows, runBulkMailer } from '../src/app.js';
 
-const headers = ['name', 'email', 'position', 'result', 'status', 'sent_date', 'error'];
+const headers = [
+  'name', 'email', 'position', 'result', 'time', 'date', 'room',
+  'interview_status', 'interview_sent_date', 'interview_error',
+  'status', 'sent_date', 'error',
+];
 
 function config(overrides = {}) {
   return {
@@ -29,6 +36,12 @@ const doc = {
   body: { content: [{ paragraph: { elements: [{ textRun: { content: 'Hi {{name}}, {{position}}\n' } }] } }] },
 };
 
+const interviewDoc = {
+  body: { content: [{ paragraph: { elements: [{ textRun: {
+    content: 'Interview {{name}} at {{time}}{{date}} in {{room}}\n',
+  } }] } }] },
+};
+
 function services(initialRows, finalRows = initialRows) {
   const writes = [];
   const sends = [];
@@ -44,7 +57,7 @@ function services(initialRows, finalRows = initialRows) {
         },
       },
     },
-    docs: { documents: { get: async () => ({ data: doc }) } },
+    docs: { documents: { get: async ({ documentId }) => ({ data: documentId === 'interview' ? interviewDoc : doc }) } },
     gmail: { users: { messages: { send: async (request) => { sends.push(request); return { data: { id: String(sends.length) } }; } } } },
   };
 }
@@ -116,14 +129,104 @@ test('dry run renders N per result without Gmail or Sheet writes', async () => {
   ];
   const api = services(initialRows);
   const output = [];
+  const outputDirectory = await mkdtemp(path.join(os.tmpdir(), 'vteam-dry-run-'));
+  try {
+    const result = await runBulkMailer({
+      ...api,
+      config: config(),
+      dryRunN: 1,
+      dryRunOutputDirectory: outputDirectory,
+      logger: { log: (message) => output.push(message), warn() {}, error() {} },
+    });
+    assert.deepEqual(result.selected, { pass: 1, fail: 1, interview: 0 });
+    assert.equal(api.sends.length, 0);
+    assert.equal(api.writes.length, 0);
+    assert.deepEqual(result.files, [
+      path.join(outputDirectory, 'row-2-pass.html'),
+      path.join(outputDirectory, 'row-4-fail.html'),
+    ]);
+    const passPreview = await readFile(result.files[0], 'utf8');
+    assert.match(passPreview, /<!doctype html>/);
+    assert.match(passPreview, /<title>Pass: A<\/title>/);
+    assert.match(passPreview, /Hi Person 2, A/);
+    assert.match(output.join('\n'), /Preview:/);
+  } finally {
+    await rm(outputDirectory, { recursive: true, force: true });
+  }
+});
+
+test('dry run renders interview confirmations for scheduled rows including sent result rows', async () => {
+  const scheduled = row(2, 'a@example.com', 'A', 'pass', 'sent');
+  Object.assign(scheduled.data, { time: '09:30, ', date: '30/08/2026', room: 'A101' });
+  const api = services([scheduled]);
+  const interviewConfig = config();
+  interviewConfig.interviewConfirmationDocId = 'interview';
+  interviewConfig.subjects.interviewConfirmation = 'Interview: {{name}}';
+  Object.assign(interviewConfig.columns, {
+    time: 'time', date: 'date', room: 'room',
+    interviewStatus: 'interview_status',
+    interviewSentDate: 'interview_sent_date',
+    interviewError: 'interview_error',
+  });
+  const outputDirectory = await mkdtemp(path.join(os.tmpdir(), 'vteam-interview-dry-run-'));
+
+  try {
+    const result = await runBulkMailer({
+      ...api,
+      config: interviewConfig,
+      mailType: 'interview',
+      dryRunN: 1,
+      dryRunOutputDirectory: outputDirectory,
+      logger: quietLogger(),
+    });
+    assert.deepEqual(result.selected, { pass: 0, fail: 0, interview: 1 });
+    assert.equal(api.sends.length, 0);
+    assert.equal(api.writes.length, 0);
+    assert.deepEqual(result.files, [path.join(outputDirectory, 'row-2-interview.html')]);
+    const preview = await readFile(result.files[0], 'utf8');
+    assert.match(preview, /Interview Person 2 at 09:30, 30\/08\/2026 in A101/);
+  } finally {
+    await rm(outputDirectory, { recursive: true, force: true });
+  }
+});
+
+test('interview mode sends only the interview template and uses separate tracking columns', async () => {
+  const scheduled = row(2, 'a@example.com', 'A', 'pass', 'sent');
+  Object.assign(scheduled.data, {
+    time: '09:30, ', date: '30/08/2026', room: 'A101',
+    interview_status: '', interview_sent_date: '', interview_error: '',
+  });
+  const completed = structuredClone(scheduled);
+  Object.assign(completed.data, {
+    interview_status: 'sent',
+    interview_sent_date: '2026-08-25T03:00:00.000Z',
+  });
+  const api = services([scheduled], [completed]);
+  const interviewConfig = config();
+  interviewConfig.interviewConfirmationDocId = 'interview';
+  interviewConfig.subjects.interviewConfirmation = 'Interview: {{name}}';
+  Object.assign(interviewConfig.columns, {
+    time: 'time', date: 'date', room: 'room',
+    interviewStatus: 'interview_status',
+    interviewSentDate: 'interview_sent_date',
+    interviewError: 'interview_error',
+  });
+
   const result = await runBulkMailer({
     ...api,
-    config: config(),
-    dryRunN: 1,
-    logger: { log: (message) => output.push(message), warn() {}, error() {} },
+    config: interviewConfig,
+    mailType: 'interview',
+    logger: quietLogger(),
+    now: () => new Date('2026-08-25T03:00:00.000Z'),
   });
-  assert.deepEqual(result.selected, { pass: 1, fail: 1 });
-  assert.equal(api.sends.length, 0);
-  assert.equal(api.writes.length, 0);
-  assert.match(output.join('\n'), /DRY RUN/);
+
+  assert.deepEqual(result, { sent: 1, failed: 0, remaining: 0 });
+  assert.equal(api.sends.length, 1);
+  assert.equal(api.writes.length, 1);
+  const mime = Buffer.from(api.sends[0].requestBody.raw, 'base64url').toString('utf8');
+  assert.match(mime, /SW50ZXJ2aWV3OiBQZXJzb24gMg==/);
+  assert.deepEqual(
+    api.writes[0].requestBody.data.map((entry) => entry.range),
+    ["'Applicants'!H2", "'Applicants'!I2", "'Applicants'!J2"],
+  );
 });

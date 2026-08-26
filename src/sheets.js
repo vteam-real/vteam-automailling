@@ -59,27 +59,30 @@ async function batchWrite(sheets, config, data) {
   });
 }
 
-export async function writeRowSuccess(sheets, config, headerIndexes, rowNumber, timestamp) {
+export async function writeRowSuccess(sheets, config, headerIndexes, rowNumber, timestamp, columnKeys = {}) {
+  const statusKey = columnKeys.status ?? 'status';
+  const sentDateKey = columnKeys.sentDate ?? 'sentDate';
+  const errorKey = columnKeys.error ?? 'error';
   await batchWrite(sheets, config, [
     {
-      range: cellRange(config, headerIndexes[config.columns.status], rowNumber),
+      range: cellRange(config, headerIndexes[config.columns[statusKey]], rowNumber),
       values: [['sent']],
     },
     {
-      range: cellRange(config, headerIndexes[config.columns.sentDate], rowNumber),
+      range: cellRange(config, headerIndexes[config.columns[sentDateKey]], rowNumber),
       values: [[timestamp]],
     },
     {
-      range: cellRange(config, headerIndexes[config.columns.error], rowNumber),
+      range: cellRange(config, headerIndexes[config.columns[errorKey]], rowNumber),
       values: [['']],
     },
   ]);
 }
 
-export async function writeRowError(sheets, config, headerIndexes, rowNumber, error) {
+export async function writeRowError(sheets, config, headerIndexes, rowNumber, error, columnKey = 'error') {
   await batchWrite(sheets, config, [
     {
-      range: cellRange(config, headerIndexes[config.columns.error], rowNumber),
+      range: cellRange(config, headerIndexes[config.columns[columnKey]], rowNumber),
       values: [[String(error).replaceAll(/\s+/g, ' ').trim().slice(0, 500)]],
     },
   ]);

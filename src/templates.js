@@ -183,17 +183,50 @@ function renderRange(document, units, start, end, styleOverride = {}) {
   return output;
 }
 
-function renderInline(document, paragraph, values, unknownTokens) {
+function literalMatches(text, replacements) {
+  const matches = [];
+  for (const [token, value] of Object.entries(replacements)) {
+    if (!token) continue;
+    let index = text.indexOf(token);
+    while (index !== -1) {
+      matches.push({ index, original: token, token: null, value });
+      index = text.indexOf(token, index + token.length);
+    }
+  }
+  return matches;
+}
+
+function templateMatches(text, replacements) {
+  const matches = [...text.matchAll(TOKEN_PATTERN)].map((match) => ({
+    index: match.index,
+    original: match[0],
+    token: match[1].trim(),
+  }));
+  matches.push(...literalMatches(text, replacements));
+  matches.sort((left, right) => left.index - right.index || right.original.length - left.original.length);
+
+  const nonOverlapping = [];
+  let nextAvailableIndex = 0;
+  for (const match of matches) {
+    if (match.index < nextAvailableIndex) continue;
+    nonOverlapping.push(match);
+    nextAvailableIndex = match.index + match.original.length;
+  }
+  return nonOverlapping;
+}
+
+function renderInline(document, paragraph, values, unknownTokens, replacements) {
   const units = paragraphUnits(document, paragraph);
   const plainText = units.map((unit) => (unit.type === 'text' ? unit.character : '\uFFFC')).join('');
   let output = '';
   let cursor = 0;
-  for (const match of plainText.matchAll(TOKEN_PATTERN)) {
-    const token = match[1].trim();
-    const hasValue = Object.hasOwn(values, token);
+  for (const match of templateMatches(plainText, replacements)) {
+    const token = match.token;
+    const hasValue = token === null || Object.hasOwn(values, token);
+    const value = token === null ? match.value : values[token];
     const isGreetingName = token === 'name' && /^\s*Thân gửi(?: bạn)?\s*$/iu.test(plainText.slice(0, match.index));
     const greetingPrefix = isGreetingName ? /bạn\s*$/iu.exec(plainText.slice(cursor, match.index)) : null;
-    const positionPrefix = hasValue && token === 'position' && isCollaboratorPosition(values[token])
+    const positionPrefix = hasValue && token === 'position' && isCollaboratorPosition(value)
       ? /\bban\s*$/iu.exec(plainText.slice(cursor, match.index))
       : null;
     if (positionPrefix) {
@@ -205,13 +238,13 @@ function renderInline(document, paragraph, values, unknownTokens) {
     } else output += renderRange(document, units, cursor, match.index);
     if (hasValue) {
       const tokenStyle = { ...(units[match.index]?.style ?? {}), ...(isGreetingName ? { bold: true } : {}) };
-      output += renderStyledText(values[token], tokenStyle);
+      output += renderStyledText(value, tokenStyle);
     }
     else {
       unknownTokens.add(token);
-      output += renderRange(document, units, match.index, match.index + match[0].length);
+      output += renderRange(document, units, match.index, match.index + match.original.length);
     }
-    cursor = match.index + match[0].length;
+    cursor = match.index + match.original.length;
   }
   output += renderRange(document, units, cursor, units.length);
   return output;
@@ -300,7 +333,7 @@ function tableContainsInlineObject(table) {
   return false;
 }
 
-function renderTable(document, table, values, unknownTokens, listCounters) {
+function renderTable(document, table, values, unknownTokens, listCounters, replacements) {
   const columns = table.tableStyle?.tableColumnProperties ?? [];
   const widths = columns.map((column) => dimensionToCss(column.width));
   const totalWidth = columns.reduce((sum, column) => sum + dimensionMagnitude(column.width), 0);
@@ -322,7 +355,7 @@ function renderTable(document, table, values, unknownTokens, listCounters) {
       for (let offset = 0; offset < colSpan; offset += 1) occupiedUntilRow[columnIndex + offset] = rowIndex + rowSpan - 1;
       const alignment = { TOP: 'top', MIDDLE: 'middle', BOTTOM: 'bottom' }[cell.tableCellStyle?.contentAlignment] ?? 'top';
       html += `<td valign="${alignment}"${colSpan > 1 ? ` colspan="${colSpan}"` : ''}${rowSpan > 1 ? ` rowspan="${rowSpan}"` : ''}${styleAttribute(cellCss(cell.tableCellStyle ?? {}, { borderless }))}>`;
-      html += renderStructuralElements(document, cell.content, values, unknownTokens, listCounters);
+      html += renderStructuralElements(document, cell.content, values, unknownTokens, listCounters, replacements);
       html += '</td>';
       columnIndex += colSpan;
     }
@@ -331,15 +364,15 @@ function renderTable(document, table, values, unknownTokens, listCounters) {
   return `${html}</table>`;
 }
 
-function renderStructuralElements(document, elements, values, unknownTokens, listCounters = new Map()) {
+function renderStructuralElements(document, elements, values, unknownTokens, listCounters = new Map(), replacements = {}) {
   let html = '';
   for (const element of elements ?? []) {
     if (element.paragraph) {
-      const content = renderInline(document, element.paragraph, values, unknownTokens);
+      const content = renderInline(document, element.paragraph, values, unknownTokens, replacements);
       if (element.paragraph.bullet) html += renderListParagraph(document, element.paragraph, content, listCounters);
       else html += `<div${styleAttribute(paragraphCss(document, element.paragraph))}>${content || '&nbsp;'}</div>`;
-    } else if (element.table) html += renderTable(document, element.table, values, unknownTokens, listCounters);
-    else if (element.tableOfContents) html += renderStructuralElements(document, element.tableOfContents.content, values, unknownTokens, listCounters);
+    } else if (element.table) html += renderTable(document, element.table, values, unknownTokens, listCounters, replacements);
+    else if (element.tableOfContents) html += renderStructuralElements(document, element.tableOfContents.content, values, unknownTokens, listCounters, replacements);
     else if (element.sectionBreak) html += '<br>';
   }
   return html;
@@ -360,9 +393,9 @@ function documentWrapperCss(document) {
   ];
 }
 
-export function renderDocument(document, values) {
+export function renderDocument(document, values, { replacements = {} } = {}) {
   const unknownTokens = new Set();
-  const body = renderStructuralElements(document, document.body?.content, values, unknownTokens);
+  const body = renderStructuralElements(document, document.body?.content, values, unknownTokens, new Map(), replacements);
   const html = `<div${styleAttribute(documentWrapperCss(document))}>${body}</div>`;
   return { html, unknownTokens: [...unknownTokens] };
 }

@@ -26,3 +26,24 @@ test('rejects placeholder IDs', () => {
   placeholder.spreadsheetId = 'REPLACE_WITH_SHEET_ID';
   assert.throws(() => validateConfig(placeholder), /placeholder/);
 });
+
+test('validates interview confirmation config as an optional pair', () => {
+  const complete = validConfig();
+  complete.interviewConfirmationDocId = 'interview-id';
+  complete.subjects.interviewConfirmation = 'Interview for {{name}}';
+  Object.assign(complete.columns, {
+    time: 'time', date: 'date', room: 'room',
+    interviewStatus: 'interview_status',
+    interviewSentDate: 'interview_sent_date',
+    interviewError: 'interview_error',
+  });
+  assert.doesNotThrow(() => validateConfig(complete));
+
+  const missingColumn = structuredClone(complete);
+  delete missingColumn.columns.room;
+  assert.throws(() => validateConfig(missingColumn), /column mapping "room"/);
+
+  const incomplete = validConfig();
+  incomplete.interviewConfirmationDocId = 'interview-id';
+  assert.throws(() => validateConfig(incomplete), /both interviewConfirmationDocId/);
+});

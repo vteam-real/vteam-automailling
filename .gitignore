@@ -5,3 +5,4 @@ token.json
 .DS_Store
 npm-debug.log*
 .html
+dry-run-output/

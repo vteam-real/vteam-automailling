@@ -33,6 +33,20 @@ test('leaves unknown tokens unchanged and reports them', () => {
   assert.deepEqual(result.unknownTokens, ['unknown']);
 });
 
+test('replaces configured literal placeholders without consuming other bracketed labels', () => {
+  const document = {
+    body: { content: [{ paragraph: { elements: [
+      { textRun: { content: 'Thân gửi [TÊ', textStyle: { italic: true } } },
+      { textRun: { content: 'N], [MENTOR]\n', textStyle: { bold: true } } },
+    ] } }] },
+  };
+  const result = renderDocument(document, {}, { replacements: { '[TÊN]': '<An>' } });
+  assert.match(result.html, /&lt;An&gt;/);
+  assert.match(result.html, /\[MENTOR\]/);
+  assert.doesNotMatch(result.html, /\[TÊN\]/);
+  assert.deepEqual(result.unknownTokens, []);
+});
+
 test('renders the recipient name bold in the first Vietnamese greeting', () => {
   const document = {
     body: {

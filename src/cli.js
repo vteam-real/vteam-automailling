@@ -7,13 +7,17 @@ import { runBulkMailer } from './app.js';
 
 function usage() {
   return `Usage:
-  npm start
-  npm start -- --dry-run N
-  npm start -- --config path/to/config.json
+  npm start -- --mail-type results
+  npm start -- --mail-type interview
+  npm start -- --mail-type TYPE --dry-run N
+  npm start -- --mail-type TYPE --dry-run N --dry-run-output path/to/previews
+  npm start -- --mail-type TYPE --config path/to/config.json
 
 Options:
   --config PATH  Config file (default: config.json)
-  --dry-run N    Print up to N unsent pass rows and N unsent fail rows; do not send or write
+  --mail-type TYPE  Required: send/preview "results" or "interview"
+  --dry-run N    Preview up to N rows of the selected mail type; do not send or update the Sheet
+  --dry-run-output PATH  HTML preview directory (default: dry-run-output)
   --help         Show this help`;
 }
 
@@ -21,7 +25,9 @@ async function main() {
   const { values } = parseArgs({
     options: {
       config: { type: 'string', default: 'config.json' },
+      'mail-type': { type: 'string' },
       'dry-run': { type: 'string' },
+      'dry-run-output': { type: 'string', default: 'dry-run-output' },
       help: { type: 'boolean', short: 'h' },
     },
     strict: true,
@@ -37,6 +43,9 @@ async function main() {
     dryRunN = Number(values['dry-run']);
     if (!Number.isInteger(dryRunN) || dryRunN < 1) throw new Error('--dry-run must be a positive integer.');
   }
+  if (!['results', 'interview'].includes(values['mail-type'])) {
+    throw new Error('--mail-type must be "results" or "interview".');
+  }
 
   const config = await loadConfig(values.config);
   const auth = await authorize(config);
@@ -45,7 +54,9 @@ async function main() {
     docs: google.docs({ version: 'v1', auth }),
     gmail: google.gmail({ version: 'v1', auth }),
     config,
+    mailType: values['mail-type'],
     dryRunN,
+    dryRunOutputDirectory: values['dry-run-output'],
   });
 }
 
