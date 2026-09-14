@@ -6,9 +6,7 @@ import path from 'node:path';
 import { findDuplicateRows, runBulkMailer } from '../src/app.js';
 
 const headers = [
-  'name', 'email', 'position', 'result', 'time', 'date', 'room',
-  'interview_status', 'interview_sent_date', 'interview_error',
-  'status', 'sent_date', 'error',
+  'name', 'email', 'position', 'result', 'status', 'sent_date', 'error',
 ];
 
 function config(overrides = {}) {
@@ -38,7 +36,13 @@ const doc = {
 
 const interviewDoc = {
   body: { content: [{ paragraph: { elements: [{ textRun: {
-    content: 'Interview {{name}} at {{time}}{{date}} in {{room}}\n',
+    content: 'Interview {{name}}\n',
+  } }] } }] },
+};
+
+const collaboratorResultDoc = {
+  body: { content: [{ paragraph: { elements: [{ textRun: {
+    content: 'Collaborator result {{name}}\n',
   } }] } }] },
 };
 
@@ -57,7 +61,11 @@ function services(initialRows, finalRows = initialRows) {
         },
       },
     },
-    docs: { documents: { get: async ({ documentId }) => ({ data: documentId === 'interview' ? interviewDoc : doc }) } },
+    docs: { documents: { get: async ({ documentId }) => ({
+      data: ['collaborator-pass', 'collaborator-fail'].includes(documentId)
+        ? collaboratorResultDoc
+        : documentId === 'interview' ? interviewDoc : doc,
+    }) } },
     gmail: { users: { messages: { send: async (request) => { sends.push(request); return { data: { id: String(sends.length) } }; } } } },
   };
 }
@@ -122,7 +130,7 @@ test('sends pending rows even when another row was already sent today', async ()
 
 test('dry run renders N per result without Gmail or Sheet writes', async () => {
   const initialRows = [
-    row(2, 'a@example.com', 'A', 'pass'),
+    row(2, 'a@example.com', '  CỘNG   TÁC VIÊN ', 'pass'),
     row(3, 'b@example.com', 'B', 'pass'),
     row(4, 'c@example.com', 'C', 'fail'),
     row(5, 'd@example.com', 'D', 'fail'),
@@ -133,7 +141,14 @@ test('dry run renders N per result without Gmail or Sheet writes', async () => {
   try {
     const result = await runBulkMailer({
       ...api,
-      config: config(),
+      config: config({
+        collaboratorPassDocId: 'collaborator-pass',
+        collaboratorFailDocId: 'collaborator-fail',
+        subjects: {
+          pass: 'Pass: {{position}}', fail: 'Fail: {{position}}',
+          collaboratorPass: 'CTV pass', collaboratorFail: 'CTV fail',
+        },
+      }),
       dryRunN: 1,
       dryRunOutputDirectory: outputDirectory,
       logger: { log: (message) => output.push(message), warn() {}, error() {} },
@@ -147,27 +162,20 @@ test('dry run renders N per result without Gmail or Sheet writes', async () => {
     ]);
     const passPreview = await readFile(result.files[0], 'utf8');
     assert.match(passPreview, /<!doctype html>/);
-    assert.match(passPreview, /<title>Pass: A<\/title>/);
-    assert.match(passPreview, /Hi Person 2, A/);
+    assert.match(passPreview, /<title>CTV pass<\/title>/);
+    assert.match(passPreview, /Collaborator result Person 2/);
     assert.match(output.join('\n'), /Preview:/);
   } finally {
     await rm(outputDirectory, { recursive: true, force: true });
   }
 });
 
-test('dry run renders interview confirmations for scheduled rows including sent result rows', async () => {
-  const scheduled = row(2, 'a@example.com', 'A', 'pass', 'sent');
-  Object.assign(scheduled.data, { time: '09:30, ', date: '30/08/2026', room: 'A101' });
+test('dry run renders interview confirmations for sent result rows', async () => {
+  const scheduled = row(2, 'a@example.com', 'Cộng tác viên', 'pass', 'sent');
   const api = services([scheduled]);
   const interviewConfig = config();
   interviewConfig.interviewConfirmationDocId = 'interview';
   interviewConfig.subjects.interviewConfirmation = 'Interview: {{name}}';
-  Object.assign(interviewConfig.columns, {
-    time: 'time', date: 'date', room: 'room',
-    interviewStatus: 'interview_status',
-    interviewSentDate: 'interview_sent_date',
-    interviewError: 'interview_error',
-  });
   const outputDirectory = await mkdtemp(path.join(os.tmpdir(), 'vteam-interview-dry-run-'));
 
   try {
@@ -184,33 +192,18 @@ test('dry run renders interview confirmations for scheduled rows including sent 
     assert.equal(api.writes.length, 0);
     assert.deepEqual(result.files, [path.join(outputDirectory, 'row-2-interview.html')]);
     const preview = await readFile(result.files[0], 'utf8');
-    assert.match(preview, /Interview Person 2 at 09:30, 30\/08\/2026 in A101/);
+    assert.match(preview, /Interview Person 2/);
   } finally {
     await rm(outputDirectory, { recursive: true, force: true });
   }
 });
 
-test('interview mode sends only the interview template and uses separate tracking columns', async () => {
+test('interview mode sends every row and does not update the Sheet', async () => {
   const scheduled = row(2, 'a@example.com', 'A', 'pass', 'sent');
-  Object.assign(scheduled.data, {
-    time: '09:30, ', date: '30/08/2026', room: 'A101',
-    interview_status: '', interview_sent_date: '', interview_error: '',
-  });
-  const completed = structuredClone(scheduled);
-  Object.assign(completed.data, {
-    interview_status: 'sent',
-    interview_sent_date: '2026-08-25T03:00:00.000Z',
-  });
-  const api = services([scheduled], [completed]);
+  const api = services([scheduled]);
   const interviewConfig = config();
   interviewConfig.interviewConfirmationDocId = 'interview';
   interviewConfig.subjects.interviewConfirmation = 'Interview: {{name}}';
-  Object.assign(interviewConfig.columns, {
-    time: 'time', date: 'date', room: 'room',
-    interviewStatus: 'interview_status',
-    interviewSentDate: 'interview_sent_date',
-    interviewError: 'interview_error',
-  });
 
   const result = await runBulkMailer({
     ...api,
@@ -220,13 +213,9 @@ test('interview mode sends only the interview template and uses separate trackin
     now: () => new Date('2026-08-25T03:00:00.000Z'),
   });
 
-  assert.deepEqual(result, { sent: 1, failed: 0, remaining: 0 });
+  assert.deepEqual(result, { sent: 1, failed: 0 });
   assert.equal(api.sends.length, 1);
-  assert.equal(api.writes.length, 1);
+  assert.equal(api.writes.length, 0);
   const mime = Buffer.from(api.sends[0].requestBody.raw, 'base64url').toString('utf8');
   assert.match(mime, /SW50ZXJ2aWV3OiBQZXJzb24gMg==/);
-  assert.deepEqual(
-    api.writes[0].requestBody.data.map((entry) => entry.range),
-    ["'Applicants'!H2", "'Applicants'!I2", "'Applicants'!J2"],
-  );
 });

@@ -10,9 +10,9 @@ Each Sheet row is one application. The same applicant can apply to several posit
 - A Google account that can edit the applicant Sheet, read both template Docs, and send from Gmail
 - These exact headers in row 1 (or equivalent names configured in `columns`):
 
-  `name`, `email`, `position`, `result`, `time`, `date`, `room`, `interview_status`, `interview_sent_date`, `interview_error`, `status`, `sent_date`, `error`
+  `name`, `email`, `position`, `result`, `status`, `sent_date`, `error`
 
-The interview fields and its separate status/timestamp/error headers are required when interview confirmation is configured. Other headers can be used as `{{token}}` placeholders in a template. Result values must be `pass` or `fail` (case and surrounding whitespace are ignored).
+Interview mode uses only the configured `name` and `email` columns and sends the interview template to every row. It does not update the Sheet. Other headers can be used as `{{token}}` placeholders in a template. Result values must be `pass` or `fail` (case and surrounding whitespace are ignored).
 
 ## Google OAuth setup
 
@@ -41,11 +41,15 @@ Edit `config.json`:
   "sheetName": "Form Responses 1",
   "passDocId": "your-pass-document-id",
   "failDocId": "your-fail-document-id",
+  "collaboratorPassDocId": "your-collaborator-pass-document-id",
+  "collaboratorFailDocId": "your-collaborator-fail-document-id",
   "interviewConfirmationDocId": "your-interview-confirmation-document-id",
   "delayMs": 1500,
   "subjects": {
     "pass": "Application result for {{position}}",
     "fail": "Application result for {{position}}",
+    "collaboratorPass": "Collaborator application result",
+    "collaboratorFail": "Collaborator application result",
     "interviewConfirmation": "VTEAM | XÁC NHẬN LỊCH PHỎNG VẤN"
   },
   "columns": {
@@ -53,12 +57,6 @@ Edit `config.json`:
     "email": "email",
     "position": "position",
     "result": "result",
-    "time": "time",
-    "date": "date",
-    "room": "room",
-    "interviewStatus": "interview_status",
-    "interviewSentDate": "interview_sent_date",
-    "interviewError": "interview_error",
     "status": "status",
     "sentDate": "sent_date",
     "error": "error"
@@ -80,7 +78,7 @@ The HTML renderer preserves document width; paragraphs and line breaks; alignmen
 
 ## Send an interview slot confirmation
 
-The interview template uses `{{name}}`, `{{time}}`, `{{date}}`, and `{{room}}`. Send one confirmation from application code with:
+The interview template may use `{{name}}` and any other headers already present in the row. Send one confirmation from application code with:
 
 ```js
 import { sendInterviewSlotConfirmation } from './src/interview.js';
@@ -92,14 +90,11 @@ const result = await sendInterviewSlotConfirmation({
   rowData: {
     email: 'candidate@example.com',
     name: 'Nguyễn Văn A',
-    time: '09:30, ',
-    date: '30/08/2026',
-    room: 'A101',
   },
 });
 ```
 
-The function uses `columns.email`, `columns.name`, `columns.time`, `columns.date`, and `columns.room` to read `rowData`. Explicit `to`, `name`, `time`, `date`, and `room` arguments are also supported and take precedence. It fetches `interviewConfirmationDocId`, preserves the document formatting when rendering HTML, fills the interview placeholders, and sends through Gmail. Other bracketed labels in the signature, such as `[MENTOR]`, remain unchanged. The earlier `[TÊN]`, `[Giờ - ngày]`, and `[Số phòng]` markers are also supported for backward compatibility. The optional `values` argument supplies additional `{{column}}` tokens if the template gains them later.
+The function uses `columns.email` and `columns.name` to read `rowData`. Explicit slot values remain supported when needed. It fetches `interviewConfirmationDocId`, preserves the document formatting when rendering HTML, fills the available placeholders, and sends through Gmail. Other bracketed labels in the signature, such as `[MENTOR]`, remain unchanged. The optional `values` argument supplies additional `{{column}}` tokens if the template gains them later.
 
 The renderer uses inline CSS and presentation tables because those survive Gmail and common email clients more reliably than document-oriented HTML. Font families still require the recipient to have the selected font installed. Google Docs and HTML email are different layout systems, so pagination, floating/complex drawings, and client-specific font substitution cannot be pixel-identical; attach a PDF when exact print-layout fidelity is required.
 
@@ -138,6 +133,10 @@ Send scheduled interview confirmations separately:
 ```bash
 npm start -- --mail-type interview
 ```
+
+Interview mode sends to every Sheet row and does not record delivery status. Running the command again will resend the interview email to every row; use a dry run first.
+
+For result emails, rows whose normalized `position` is `cộng tác viên` use `collaboratorPassDocId` or `collaboratorFailDocId` and the matching `subjects.collaboratorPass` or `subjects.collaboratorFail` heading. Other positions use the standard pass/fail templates and headings.
 
 The CLI:
 

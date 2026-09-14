@@ -31,19 +31,21 @@ test('validates interview confirmation config as an optional pair', () => {
   const complete = validConfig();
   complete.interviewConfirmationDocId = 'interview-id';
   complete.subjects.interviewConfirmation = 'Interview for {{name}}';
-  Object.assign(complete.columns, {
-    time: 'time', date: 'date', room: 'room',
-    interviewStatus: 'interview_status',
-    interviewSentDate: 'interview_sent_date',
-    interviewError: 'interview_error',
-  });
   assert.doesNotThrow(() => validateConfig(complete));
-
-  const missingColumn = structuredClone(complete);
-  delete missingColumn.columns.room;
-  assert.throws(() => validateConfig(missingColumn), /column mapping "room"/);
 
   const incomplete = validConfig();
   incomplete.interviewConfirmationDocId = 'interview-id';
   assert.throws(() => validateConfig(incomplete), /both interviewConfirmationDocId/);
+});
+
+test('validates collaborator result templates and subjects as a complete set', () => {
+  const complete = validConfig();
+  complete.collaboratorPassDocId = 'collaborator-pass';
+  complete.collaboratorFailDocId = 'collaborator-fail';
+  complete.subjects.collaboratorPass = 'CTV pass';
+  complete.subjects.collaboratorFail = 'CTV fail';
+  assert.doesNotThrow(() => validateConfig(complete));
+
+  delete complete.subjects.collaboratorFail;
+  assert.throws(() => validateConfig(complete), /subjects.collaboratorFail/);
 });

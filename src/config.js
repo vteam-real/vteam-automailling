@@ -18,15 +18,6 @@ const REQUIRED_COLUMNS = [
   'error',
 ];
 
-const INTERVIEW_COLUMNS = [
-  'time',
-  'date',
-  'room',
-  'interviewStatus',
-  'interviewSentDate',
-  'interviewError',
-];
-
 export async function loadConfig(configPath) {
   const absolutePath = path.resolve(configPath);
   let parsed;
@@ -70,6 +61,24 @@ export function validateConfig(config) {
     throw new Error('Pass and fail subject templates cannot be empty.');
   }
 
+  const collaboratorResultFields = [
+    ['collaboratorPassDocId', config.collaboratorPassDocId],
+    ['collaboratorFailDocId', config.collaboratorFailDocId],
+    ['subjects.collaboratorPass', config.subjects.collaboratorPass],
+    ['subjects.collaboratorFail', config.subjects.collaboratorFail],
+  ];
+  const hasCollaboratorResults = collaboratorResultFields.some(([, value]) => value !== undefined);
+  if (hasCollaboratorResults) {
+    for (const [field, value] of collaboratorResultFields) {
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new Error(`Config field "${field}" must be a non-empty string when collaborator result templates are configured.`);
+      }
+      if (value.startsWith('REPLACE_WITH_')) {
+        throw new Error(`Replace the placeholder value for config field "${field}".`);
+      }
+    }
+  }
+
   const hasInterviewDoc = config.interviewConfirmationDocId !== undefined;
   const hasInterviewSubject = config.subjects.interviewConfirmation !== undefined;
   if (hasInterviewDoc !== hasInterviewSubject) {
@@ -95,15 +104,7 @@ export function validateConfig(config) {
       throw new Error(`Config column mapping "${column}" must be a non-empty string.`);
     }
   }
-  if (hasInterviewDoc) {
-    for (const column of INTERVIEW_COLUMNS) {
-      if (typeof config.columns[column] !== 'string' || !config.columns[column].trim()) {
-        throw new Error(`Config column mapping "${column}" must be a non-empty string when interview confirmation is configured.`);
-      }
-    }
-  }
-  const configuredColumns = hasInterviewDoc ? [...REQUIRED_COLUMNS, ...INTERVIEW_COLUMNS] : REQUIRED_COLUMNS;
-  const mappedNames = configuredColumns.map((key) => config.columns[key].trim());
+  const mappedNames = REQUIRED_COLUMNS.map((key) => config.columns[key].trim());
   if (new Set(mappedNames).size !== mappedNames.length) {
     throw new Error('Each configured column name must be unique.');
   }

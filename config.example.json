@@ -3,11 +3,15 @@
   "sheetName": "Form Responses 1",
   "passDocId": "REPLACE_WITH_PASS_DOC_ID",
   "failDocId": "REPLACE_WITH_FAIL_DOC_ID",
+  "collaboratorPassDocId": "REPLACE_WITH_COLLABORATOR_PASS_DOC_ID",
+  "collaboratorFailDocId": "REPLACE_WITH_COLLABORATOR_FAIL_DOC_ID",
   "interviewConfirmationDocId": "REPLACE_WITH_INTERVIEW_CONFIRMATION_DOC_ID",
   "delayMs": 1500,
   "subjects": {
     "pass": "Application result for {{position}}",
     "fail": "Application result for {{position}}",
+    "collaboratorPass": "Collaborator application result",
+    "collaboratorFail": "Collaborator application result",
     "interviewConfirmation": "VTEAM | XÁC NHẬN LỊCH PHỎNG VẤN"
   },
   "columns": {
@@ -15,12 +19,6 @@
     "email": "email",
     "position": "position",
     "result": "result",
-    "time": "time",
-    "date": "date",
-    "room": "room",
-    "interviewStatus": "interview_status",
-    "interviewSentDate": "interview_sent_date",
-    "interviewError": "interview_error",
     "status": "status",
     "sentDate": "sent_date",
     "error": "error"

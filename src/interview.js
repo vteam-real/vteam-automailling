@@ -25,11 +25,9 @@ export async function sendInterviewSlotConfirmation({
   const templateDocId = requiredValue('config.interviewConfirmationDocId', config?.interviewConfirmationDocId);
   const recipient = requiredValue('to', to ?? rowValue('email'));
   const recipientName = requiredValue('name', name ?? rowValue('name'));
-  const timeValue = time ?? interviewTime ?? rowValue('time');
-  requiredValue('time', timeValue);
-  const scheduledTime = String(timeValue);
-  const scheduledDate = requiredValue('date', date ?? rowValue('date'));
-  const interviewRoom = requiredValue('room', room ?? rowValue('room'));
+  const scheduledTime = time ?? interviewTime ?? rowValue('time') ?? rowData?.time;
+  const scheduledDate = date ?? rowValue('date') ?? rowData?.date;
+  const interviewRoom = room ?? rowValue('room') ?? rowData?.room;
   const subjectTemplate = requiredValue(
     'config.subjects.interviewConfirmation',
     config?.subjects?.interviewConfirmation,
@@ -40,16 +38,15 @@ export async function sendInterviewSlotConfirmation({
     ...rowData,
     ...values,
     name: recipientName,
-    time: scheduledTime,
-    date: scheduledDate,
-    interviewTime: scheduledTime,
-    room: interviewRoom,
+    ...(scheduledTime == null ? {} : { time: String(scheduledTime), interviewTime: String(scheduledTime) }),
+    ...(scheduledDate == null ? {} : { date: String(scheduledDate) }),
+    ...(interviewRoom == null ? {} : { room: String(interviewRoom) }),
   };
   const body = renderDocument(response.data, templateValues, {
     replacements: {
       '[TÊN]': recipientName,
-      '[Giờ - ngày]': interviewTime ?? `${scheduledTime}${scheduledDate}`,
-      '[Số phòng]': interviewRoom,
+      ...(scheduledTime == null && scheduledDate == null ? {} : { '[Giờ - ngày]': interviewTime ?? `${scheduledTime ?? ''}${scheduledDate ?? ''}` }),
+      ...(interviewRoom == null ? {} : { '[Số phòng]': interviewRoom }),
     },
   });
   const subject = renderPlainTemplate(subjectTemplate, templateValues);

@@ -72,25 +72,26 @@ async function loadTemplates(docs, config, { mailType = 'results' } = {}) {
     const interview = await docs.documents.get({ documentId: config.interviewConfirmationDocId });
     return { pass: null, fail: null, interview: interview.data };
   }
-  const [pass, fail] = await Promise.all([
+  const [pass, fail, collaboratorPass, collaboratorFail] = await Promise.all([
     docs.documents.get({ documentId: config.passDocId }),
     docs.documents.get({ documentId: config.failDocId }),
+    config.collaboratorPassDocId ? docs.documents.get({ documentId: config.collaboratorPassDocId }) : null,
+    config.collaboratorFailDocId ? docs.documents.get({ documentId: config.collaboratorFailDocId }) : null,
   ]);
-  return { pass: pass.data, fail: fail.data, interview: null };
+  return {
+    pass: pass.data,
+    fail: fail.data,
+    collaboratorPass: collaboratorPass?.data ?? pass.data,
+    collaboratorFail: collaboratorFail?.data ?? fail.data,
+    interview: null,
+  };
 }
 
 function interviewValuesForRow(row, config) {
   return {
     ...row.data,
     name: row.data[config.columns.name],
-    time: row.data[config.columns.time],
-    date: row.data[config.columns.date],
-    room: row.data[config.columns.room],
   };
-}
-
-function hasInterviewSchedule(row, config) {
-  return ['time', 'date', 'room'].some((key) => String(row.data[config.columns[key]] ?? '').trim());
 }
 
 function renderInterview(template, row, config) {
@@ -98,12 +99,29 @@ function renderInterview(template, row, config) {
   const body = renderDocument(template, values, {
     replacements: {
       '[TÊN]': values.name,
-      '[Giờ - ngày]': `${values.time}${values.date}`,
-      '[Số phòng]': values.room,
     },
   });
   const subject = renderPlainTemplate(config.subjects.interviewConfirmation, values);
   return { body, subject, values };
+}
+
+function isCollaboratorRow(row, config) {
+  const position = normalize(row.data[config.columns.position]).replaceAll(/\s+/g, ' ');
+  return position === 'cộng tác viên';
+}
+
+function resultTemplateForRow(templates, row, config, result) {
+  const key = isCollaboratorRow(row, config)
+    ? `collaborator${result[0].toUpperCase()}${result.slice(1)}`
+    : result;
+  return templates[key];
+}
+
+function resultSubjectForRow(row, config, result) {
+  const key = isCollaboratorRow(row, config)
+    ? `collaborator${result[0].toUpperCase()}${result.slice(1)}`
+    : result;
+  return config.subjects[key] ?? config.subjects[result];
 }
 
 function previewDocument(subject, body) {
@@ -153,19 +171,17 @@ async function runDryRun({ docs, config, rows, dryRunN, mailType, outputDirector
       && ['pass', 'fail'].includes(result)
       && selected[result] < dryRunN
     ) {
-      const body = renderDocument(templates[result], row.data);
-      const subject = renderPlainTemplate(config.subjects[result], row.data);
+      const body = renderDocument(resultTemplateForRow(templates, row, config, result), row.data);
+      const subject = renderPlainTemplate(resultSubjectForRow(row, config, result), row.data);
       await exportPreview(row, result, recipient, subject, body);
     }
 
     if (
       mailType === 'interview'
       && selected.interview < dryRunN
-      && hasInterviewSchedule(row, config)
-      && normalize(row.data[config.columns.interviewStatus]) !== 'sent'
     ) {
       const interviewValues = interviewValuesForRow(row, config);
-      const requiredValues = [recipient, interviewValues.name, interviewValues.time, interviewValues.date, interviewValues.room];
+      const requiredValues = [recipient, interviewValues.name];
       if (requiredValues.every((value) => String(value ?? '').trim())) {
         const { body, subject } = renderInterview(templates.interview, row, config);
         await exportPreview(row, 'interview', recipient, subject, body);
@@ -177,46 +193,21 @@ async function runDryRun({ docs, config, rows, dryRunN, mailType, outputDirector
 }
 
 async function runInterviewMailer({ sheets, docs, gmail, config, initial, logger, now, sleep }) {
-  const duplicateRows = findDuplicateRows(initial.rows, config.columns);
-  const pendingRows = initial.rows.filter((row) => (
-    hasInterviewSchedule(row, config)
-    && normalize(row.data[config.columns.interviewStatus]) !== 'sent'
-  ));
+  const pendingRows = initial.rows;
   const templates = pendingRows.length ? await loadTemplates(docs, config, { mailType: 'interview' }) : null;
-  const trackingKeys = { status: 'interviewStatus', sentDate: 'interviewSentDate', error: 'interviewError' };
   let sent = 0;
   let failed = 0;
   let attemptedGmail = false;
 
   for (const row of pendingRows) {
-    if (String(row.data[config.columns.interviewError]).startsWith(SENT_WRITE_REVIEW_PREFIX)) {
-      failed += 1;
-      logger.error(`Row ${row.rowNumber}: skipped because Gmail previously accepted the interview email but Sheet confirmation requires review.`);
-      continue;
-    }
-
     const values = interviewValuesForRow(row, config);
     const email = String(row.data[config.columns.email] ?? '').trim();
     let validationError = null;
     if (!validateEmail(email)) validationError = `Invalid recipient email: ${email || '(blank)'}`;
-    else {
-      const missing = ['name', 'time', 'date', 'room'].filter((key) => !String(values[key] ?? '').trim());
-      if (missing.length) validationError = `Missing interview field(s): ${missing.join(', ')}.`;
-    }
-    const key = duplicateKey(row, config.columns);
-    if (!validationError && key && duplicateRows.has(key)) {
-      validationError = `Duplicate application for the same email and position; review Sheet rows ${duplicateRows.get(key).join(', ')}.`;
-    }
+    else if (!String(values.name ?? '').trim()) validationError = 'Missing interview field: name.';
     if (validationError) {
       failed += 1;
       logger.error(`Row ${row.rowNumber}: ${validationError}`);
-      try {
-        await retry(() => writeRowError(
-          sheets, config, initial.headerIndexes, row.rowNumber, validationError, 'interviewError',
-        ));
-      } catch (writeError) {
-        logger.error(`Row ${row.rowNumber}: could not write interview error to Sheet: ${errorMessage(writeError)}`);
-      }
       continue;
     }
 
@@ -224,41 +215,18 @@ async function runInterviewMailer({ sheets, docs, gmail, config, initial, logger
     warnUnknownTokens(logger, row.rowNumber, [body.unknownTokens, subject.unknownTokens]);
     if (attemptedGmail && config.delayMs > 0) await sleep(config.delayMs);
     attemptedGmail = true;
-    let gmailAccepted = false;
-    let acceptedAt;
     try {
       await sendHtmlEmail(gmail, { to: email, subject: subject.text, html: body.html });
-      gmailAccepted = true;
-      acceptedAt = now().toISOString();
       sent += 1;
-      await retry(() => writeRowSuccess(
-        sheets, config, initial.headerIndexes, row.rowNumber, acceptedAt, trackingKeys,
-      ));
       logger.log(`Row ${row.rowNumber}: interview confirmation sent to ${email}.`);
     } catch (error) {
       failed += 1;
-      const detail = errorMessage(error);
-      const message = gmailAccepted
-        ? `${SENT_WRITE_REVIEW_PREFIX} [accepted_at=${acceptedAt}] Gmail accepted the interview email, but its sent status could not be saved. Verify Gmail Sent before changing this row. ${detail}`
-        : detail;
-      logger.error(`Row ${row.rowNumber}: ${message}`);
-      try {
-        await retry(() => writeRowError(
-          sheets, config, initial.headerIndexes, row.rowNumber, message, 'interviewError',
-        ));
-      } catch (writeError) {
-        logger.error(`Row ${row.rowNumber}: could not write interview error to Sheet: ${errorMessage(writeError)}`);
-      }
+      logger.error(`Row ${row.rowNumber}: ${errorMessage(error)}`);
     }
   }
 
-  const final = await readApplicantRows(sheets, config);
-  const remaining = final.rows.filter((row) => (
-    hasInterviewSchedule(row, config)
-    && normalize(row.data[config.columns.interviewStatus]) !== 'sent'
-  )).length;
-  logger.log(`\nInterview run complete: ${sent} sent, ${failed} failed/review, ${remaining} remaining.`);
-  return { sent, failed, remaining };
+  logger.log(`\nInterview run complete: ${sent} sent, ${failed} failed. No Sheet updates were made.`);
+  return { sent, failed };
 }
 
 export async function runBulkMailer({
@@ -326,8 +294,8 @@ export async function runBulkMailer({
       continue;
     }
 
-    const body = renderDocument(templates[validated.result], row.data);
-    const subject = renderPlainTemplate(config.subjects[validated.result], row.data);
+    const body = renderDocument(resultTemplateForRow(templates, row, config, validated.result), row.data);
+    const subject = renderPlainTemplate(resultSubjectForRow(row, config, validated.result), row.data);
     warnUnknownTokens(logger, row.rowNumber, [body.unknownTokens, subject.unknownTokens]);
 
     if (attemptedGmail && config.delayMs > 0) await sleep(config.delayMs);

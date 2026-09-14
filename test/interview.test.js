@@ -56,18 +56,17 @@ test('renders and sends an interview slot confirmation from its Google Doc templ
   });
 });
 
-test('rejects a missing interview slot before fetching the template', async () => {
-  await assert.rejects(
-    sendInterviewSlotConfirmation({
-      docs: {},
-      gmail: {},
-      config: { interviewConfirmationDocId: 'doc', subjects: { interviewConfirmation: 'Interview' } },
-      to: 'an@example.com',
-      name: 'An',
-      time: '',
-      date: '30/08/2026',
-      room: 'A101',
-    }),
-    /time/,
-  );
+test('allows a static interview template without slot fields', async () => {
+  const sends = [];
+  const result = await sendInterviewSlotConfirmation({
+    docs: { documents: { get: async () => ({ data: {
+      body: { content: [{ paragraph: { elements: [{ textRun: { content: 'Hello {{name}}\n' } }] } }] },
+    } }) } },
+    gmail: { users: { messages: { send: async (request) => { sends.push(request); return { data: { id: '1' } }; } } } },
+    config: { interviewConfirmationDocId: 'doc', subjects: { interviewConfirmation: 'Interview' } },
+    to: 'an@example.com',
+    name: 'An',
+  });
+  assert.equal(result.messageId, '1');
+  assert.equal(sends.length, 1);
 });
